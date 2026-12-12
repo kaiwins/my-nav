@@ -20,13 +20,31 @@ function normalizeUrl(url) {
   return /^https?:\/\//i.test(u) ? u : 'https://' + u
 }
 
+function dayKey(d) {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+/* 兼容旧数据:补齐 clicks / clickDaily 字段 */
+function normalize(data) {
+  data.version = 2
+  if (!data.clickDaily || typeof data.clickDaily !== 'object') data.clickDaily = {}
+  data.links.forEach((l) => {
+    if (typeof l.clicks !== 'number') l.clicks = 0
+  })
+  return data
+}
+
 function defaultData() {
   // 默认只给一条示例,其余由用户自己添加
   const main = { id: uid(), name: '常用', color: PALETTE[0] }
   return {
-    version: 1,
+    version: 2,
     categories: [main],
-    links: [{ id: uid(), categoryId: main.id, name: 'GitHub', url: 'https://github.com', createdAt: Date.now() }],
+    links: [{ id: uid(), categoryId: main.id, name: 'GitHub', url: 'https://github.com', createdAt: Date.now(), clicks: 0 }],
+    clickDaily: {},
   }
 }
 
@@ -36,7 +54,7 @@ function load() {
     if (!raw) return defaultData()
     const data = JSON.parse(raw)
     if (!data || !Array.isArray(data.categories) || !Array.isArray(data.links)) return defaultData()
-    return data
+    return normalize(data)
   } catch {
     return defaultData()
   }
@@ -58,7 +76,7 @@ export function useNavStore() {
   )
 
   function addLink({ name, url, categoryId }) {
-    state.links.push({ id: uid(), name: name.trim(), url: normalizeUrl(url), categoryId, createdAt: Date.now() })
+    state.links.push({ id: uid(), name: name.trim(), url: normalizeUrl(url), categoryId, createdAt: Date.now(), clicks: 0 })
   }
 
   function updateLink(id, patch) {
@@ -125,8 +143,35 @@ export function useNavStore() {
     }
   }
 
+  /* 记录一次点击:链接累计次数 + 当日明细;按天明细保留最近 365 天 */
+  function recordClick(linkId) {
+    const link = state.links.find((l) => l.id === linkId)
+    if (!link) return
+    link.clicks = (link.clicks || 0) + 1
+    if (!state.clickDaily) state.clickDaily = {}
+    const today = dayKey(new Date())
+    if (!state.clickDaily[today]) state.clickDaily[today] = {}
+    state.clickDaily[today][linkId] = (state.clickDaily[today][linkId] || 0) + 1
+
+    const keys = Object.keys(state.clickDaily).sort()
+    if (keys.length > 365) {
+      keys.slice(0, keys.length - 365).forEach((k) => delete state.clickDaily[k])
+    }
+  }
+
+  /* 清空全部统计(保留链接本身) */
+  function clearStats() {
+    state.links.forEach((l) => { l.clicks = 0 })
+    state.clickDaily = {}
+  }
+
   function exportJson() {
-    return JSON.stringify({ version: state.version, categories: state.categories, links: state.links }, null, 2)
+    return JSON.stringify({
+      version: 2,
+      categories: state.categories,
+      links: state.links,
+      clickDaily: state.clickDaily || {},
+    }, null, 2)
   }
 
   function importJson(text) {
@@ -134,8 +179,10 @@ export function useNavStore() {
     if (!data || !Array.isArray(data.categories) || !Array.isArray(data.links)) {
       throw new Error('文件里缺少 categories / links 字段')
     }
+    normalize(data)
     state.categories = data.categories
     state.links = data.links
+    state.clickDaily = data.clickDaily
   }
 
   /* 用单代快照换回上一次的数据;当前数据会存进快照位,可再次恢复(来回切换) */
@@ -161,6 +208,7 @@ export function useNavStore() {
     addLink, updateLink, removeLink,
     addCategory, updateCategory, removeCategory,
     moveLink, moveCategory, exportJson, importJson,
+    recordClick, clearStats,
     hasPrev, restorePrev,
   }
 }

@@ -125,8 +125,9 @@ input, select { font-family: inherit; }
 .nv-body { display: flex; flex-direction: column; gap: 32px; flex: 1; width: 100%; }
 
 /* ---------- 顶部工具条:总数 + 卡片样式切换 ---------- */
-.nv-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.nv-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .nv-total { font-size: 13px; color: var(--muted); }
+.nv-toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .nv-seg { display: flex; background: #ececf0; border-radius: 9px; padding: 3px; }
 .nv-seg button {
   width: 34px; height: 28px;
@@ -135,6 +136,64 @@ input, select { font-family: inherit; }
   transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 .nv-seg button.is-active { background: #fff; color: var(--accent); box-shadow: 0 1px 3px rgba(16, 24, 40, 0.14); }
+.nv-seg-text button { width: auto; padding: 0 12px; font-size: 13px; }
+.nv-seg-text button.is-active { font-weight: 500; }
+
+/* ---------- 排行卡片 ---------- */
+.nv-rank {
+  flex: none; min-width: 18px;
+  font-size: 12px; font-weight: 600; color: var(--faint);
+  font-variant-numeric: tabular-nums; text-align: center;
+}
+.nv-clicks {
+  flex: none; margin-left: auto;
+  font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+  background: #f4f5f7; border-radius: 999px; padding: 2px 9px;
+}
+.nv-card-rank .nv-name { flex: 1 1 auto; }
+.nv-grid.is-grid .nv-card-rank { position: relative; }
+.nv-grid.is-grid .nv-card-rank .nv-rank { position: absolute; top: 6px; left: 8px; }
+.nv-grid.is-grid .nv-card-rank .nv-clicks { margin: 0; }
+
+/* ---------- 统计页 ---------- */
+.nv-statcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+.nv-statcard {
+  display: flex; flex-direction: column; gap: 6px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+  padding: 16px 18px;
+}
+.nv-statlabel { font-size: 12px; color: var(--muted); }
+.nv-statvalue { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.nv-statvalue small { font-size: 14px; font-weight: 400; color: var(--faint); }
+
+.nv-statsec { display: flex; flex-direction: column; }
+.nv-chart {
+  display: flex; align-items: flex-end; gap: 8px;
+  height: 172px; padding: 12px 14px 6px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+}
+.nv-chart-col { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; height: 100%; }
+.nv-chart-val { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.nv-chart-bar { width: 100%; max-width: 34px; border-radius: 6px 6px 3px 3px; background: linear-gradient(180deg, var(--accent-2), var(--accent)); transition: height 0.3s ease; }
+.nv-chart-bar.is-empty { background: #ececf0; }
+.nv-chart-label { font-size: 11px; color: var(--faint); white-space: nowrap; }
+
+.nv-ranklist { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+.nv-rankrow { display: flex; align-items: center; gap: 10px; padding: 10px 16px; font-size: 14px; }
+.nv-rankrow + .nv-rankrow { border-top: 1px solid #f0f1f5; }
+.nv-ranknum { flex: none; width: 20px; font-size: 12px; font-weight: 600; color: var(--faint); text-align: center; font-variant-numeric: tabular-nums; }
+.nv-rankname { flex: 0 1 auto; min-width: 60px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nv-rankcat { flex: none; font-size: 11px; padding: 2px 8px; border-radius: 999px; }
+.nv-rankcat-muted { color: var(--faint); background: #f4f5f7; }
+.nv-rankbar { flex: 1; min-width: 60px; height: 8px; background: #f4f5f7; border-radius: 999px; overflow: hidden; }
+.nv-rankbar > div { height: 100%; border-radius: 999px; transition: width 0.3s ease; }
+.nv-rankcount { flex: none; width: 44px; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--text); }
+
+.nv-minibtn-sm { height: 32px; font-size: 12px; padding: 0 10px; }
+.nv-minibtn.is-active { color: var(--accent); border-color: var(--accent); background: var(--soft); }
+.nv-minibtn.is-danger { color: var(--danger); border-color: #fecaca; background: #fef2f2; }
+.nv-minibtn.is-danger:hover { color: #fff; background: var(--danger); border-color: var(--danger); }
+.nv-confirm-inline { font-size: 12px; color: var(--danger); }
 .nv-sec-h { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
 .nv-secdot { width: 11px; height: 11px; border-radius: 4px; flex: none; }
 .nv-sec-h h3 { margin: 0; font-size: 17px; font-weight: 600; }
@@ -142,6 +201,10 @@ input, select { font-family: inherit; }
 .nv-grid { display: grid; gap: 14px; }
 .nv-grid.is-row { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
 .nv-grid.is-grid { grid-template-columns: repeat(auto-fill, minmax(106px, 1fr)); }
+/* 排行卡片内容更多(名次/图标/名字/次数),列宽加大避免名字被挤成竖排 */
+.nv-grid.has-rank.is-row { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.nv-grid.has-rank.is-grid { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); }
+.nv-grid.has-rank .nv-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- 启动台模式 ---------- */
 .nv-grid.is-grid .nv-card {

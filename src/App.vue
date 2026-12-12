@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, reactive, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, reactive, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useNavStore } from './store.js'
 import LinkDialog from './components/LinkDialog.vue'
 import CategoryDialog from './components/CategoryDialog.vue'
@@ -19,18 +19,46 @@ const mainEl = ref(null)
 const cardStyle = ref(localStorage.getItem('my-nav-cardstyle') === 'grid' ? 'grid' : 'row')
 watch(cardStyle, (v) => localStorage.setItem('my-nav-cardstyle', v))
 
+/* 排序方式:category 按分类分组 / clicks 按点击次数排行 */
+const sortMode = ref(localStorage.getItem('my-nav-sortmode') === 'clicks' ? 'clicks' : 'category')
+watch(sortMode, (v) => localStorage.setItem('my-nav-sortmode', v))
+
+/* 视图:links 主列表 / stats 统计页 */
+const view = ref('links')
+
+function toggleStats() {
+  view.value = view.value === 'stats' ? 'links' : 'stats'
+  if (mainEl.value) mainEl.value.scrollTop = 0
+}
+
+/* 点击链接时计数 */
+function onLinkClick(link) {
+  store.recordClick(link.id)
+}
+function onLinkAuxClick(link, e) {
+  if (e.button === 1) store.recordClick(link.id)
+}
+
 function setCat(id) {
   activeCat.value = id
-  const main = mainEl.value
-  if (!main) return
-  if (id === 'all') {
-    smoothScrollTo(main, 0)
-    return
+  const jump = () => {
+    const main = mainEl.value
+    if (!main) return
+    if (id === 'all') {
+      smoothScrollTo(main, 0)
+      return
+    }
+    const el = document.getElementById('nvsec-' + id)
+    if (el) {
+      const mainTop = main.getBoundingClientRect().top
+      smoothScrollTo(main, el.getBoundingClientRect().top - mainTop + main.scrollTop - 16)
+    }
   }
-  const el = document.getElementById('nvsec-' + id)
-  if (el) {
-    const mainTop = main.getBoundingClientRect().top
-    smoothScrollTo(main, el.getBoundingClientRect().top - mainTop + main.scrollTop - 16)
+  if (view.value !== 'links') {
+    view.value = 'links'
+    nextTick(jump)
+  } else {
+    jump()
   }
 }
 
@@ -68,6 +96,7 @@ function scrollBottom() {
 function openFirstResult() {
   for (const s of sections.value) {
     if (s.links.length) {
+      store.recordClick(s.links[0].id)
       window.open(s.links[0].url, '_blank', 'noopener')
       return
     }
@@ -100,6 +129,76 @@ const counts = computed(() => {
 })
 
 const totalCount = computed(() => state.links.length)
+
+const catMap = computed(() => {
+  const m = {}
+  state.categories.forEach((c) => { m[c.id] = c })
+  return m
+})
+
+/* 按点击次数排行(受搜索过滤) */
+const ranked = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  return state.links
+    .filter((l) => !q || l.name.toLowerCase().includes(q) || l.url.toLowerCase().includes(q))
+    .map((link) => ({ link, cat: catMap.value[link.categoryId] || { color: '#64748b', name: '未分类' } }))
+    .sort((a, b) => (b.link.clicks || 0) - (a.link.clicks || 0) || a.link.name.localeCompare(b.link.name))
+})
+
+/* ---------- 统计分析 ---------- */
+function dayKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+function sumDay(obj) {
+  return Object.values(obj || {}).reduce((s, n) => s + n, 0)
+}
+
+const stats = computed(() => {
+  const links = state.links
+  const daily = state.clickDaily || {}
+  const total = links.reduce((s, l) => s + (l.clicks || 0), 0)
+  const today = sumDay(daily[dayKey(new Date())])
+
+  const days = []
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date()
+    d.setDate(d.getDate() - i)
+    const k = dayKey(d)
+    days.push({ key: k, label: `${d.getMonth() + 1}/${d.getDate()}`, count: sumDay(daily[k]) })
+  }
+
+  const activeDays = Object.keys(daily).filter((k) => sumDay(daily[k]) > 0).length
+
+  const topLinks = links
+    .filter((l) => (l.clicks || 0) > 0)
+    .sort((a, b) => (b.clicks || 0) - (a.clicks || 0))
+    .slice(0, 10)
+    .map((l) => ({ link: l, cat: catMap.value[l.categoryId] || { color: '#64748b', name: '未分类' } }))
+
+  const catTotals = state.categories
+    .map((c) => {
+      const ls = links.filter((l) => l.categoryId === c.id)
+      return { cat: c, count: ls.reduce((s, l) => s + (l.clicks || 0), 0), links: ls.length }
+    })
+    .filter((c) => c.links > 0)
+    .sort((a, b) => b.count - a.count)
+
+  return {
+    total, today, days, activeDays, topLinks, catTotals,
+    maxDay: Math.max(1, ...days.map((d) => d.count)),
+    maxLink: Math.max(1, ...topLinks.map((t) => t.link.clicks || 0)),
+    maxCat: Math.max(1, ...catTotals.map((c) => c.count)),
+    usedLinks: links.filter((l) => (l.clicks || 0) > 0).length,
+  }
+})
+
+/* 清空统计(应用内二次确认) */
+const clearingStats = ref(false)
+function onClearStats() {
+  store.clearStats()
+  clearingStats.value = false
+  showToast('统计已清空')
+}
 
 /* ---------- 链接弹窗 ---------- */
 const linkDialog = reactive({ open: false, mode: 'add', link: null, form: { name: '', url: '', categoryId: '' } })
@@ -321,7 +420,7 @@ function onGlobalKey(e) {
 
 // 内容区滚动时让侧栏高亮跟随当前可见的分组
 function onMainScroll() {
-  if (query.value) return
+  if (query.value || view.value !== 'links' || sortMode.value !== 'category') return
   const main = mainEl.value
   if (!main) return
   const mainTop = main.getBoundingClientRect().top
@@ -412,7 +511,8 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKey))
 
       <div class="nv-sidefoot">
         <div class="nv-minibtn-row">
-          <button class="nv-minibtn" type="button" @click="doExport"><Icon name="download" />导出备份</button>
+          <button class="nv-minibtn" :class="{ 'is-active': view === 'stats' }" type="button" @click="toggleStats"><Icon name="chart" />统计</button>
+          <button class="nv-minibtn" type="button" @click="doExport"><Icon name="download" />导出</button>
           <button class="nv-minibtn" type="button" @click="fileInput?.click()"><Icon name="upload" />导入</button>
           <input ref="fileInput" type="file" accept=".json,application/json" hidden @change="onImportFile" />
         </div>
@@ -422,77 +522,197 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKey))
 
     <!-- 主区域 -->
     <main class="nv-main" ref="mainEl" @scroll="onMainScroll">
-      <div class="nv-body">
+      <!-- ========== 统计页 ========== -->
+      <div v-if="view === 'stats'" class="nv-body nv-stats">
         <div class="nv-toolbar">
-          <span class="nv-total">共 {{ totalCount }} 个链接 · {{ state.categories.length }} 个分类</span>
-          <div class="nv-seg" role="group" aria-label="卡片样式">
-            <button
-              type="button"
-              :class="{ 'is-active': cardStyle === 'row' }"
-              title="横排紧凑"
-              aria-label="横排紧凑样式"
-              @click="cardStyle = 'row'"
-            >
-              <Icon name="rows" />
-            </button>
-            <button
-              type="button"
-              :class="{ 'is-active': cardStyle === 'grid' }"
-              title="图标网格"
-              aria-label="图标网格样式"
-              @click="cardStyle = 'grid'"
-            >
-              <Icon name="grid" />
-            </button>
+          <span class="nv-total">统计分析</span>
+          <div class="nv-toolbar-right">
+            <template v-if="!clearingStats">
+              <button class="nv-minibtn nv-minibtn-sm" type="button" @click="clearingStats = true">清空统计</button>
+            </template>
+            <template v-else>
+              <span class="nv-confirm-inline">确定清空全部点击记录?</span>
+              <button class="nv-minibtn nv-minibtn-sm" type="button" @click="clearingStats = false">取消</button>
+              <button class="nv-minibtn nv-minibtn-sm is-danger" type="button" @click="onClearStats">确认清空</button>
+            </template>
           </div>
         </div>
-        <section
-          v-for="(s, si) in sections"
-          :key="s.cat.id"
-          :id="'nvsec-' + s.cat.id"
-          class="nv-sec anim"
-          :style="{ animationDelay: 140 + si * 90 + 'ms' }"
-        >
-          <div class="nv-sec-h">
-            <span class="nv-secdot" :style="{ background: s.cat.color }"></span>
-            <h3>{{ s.cat.name }}</h3>
-            <span class="nv-count">{{ s.links.length }}</span>
+
+        <div class="nv-statcards">
+          <div class="nv-statcard">
+            <span class="nv-statlabel">总点击</span>
+            <b class="nv-statvalue">{{ stats.total }}</b>
           </div>
-          <div class="nv-grid" :class="'is-' + cardStyle" @dragover="onDragOver" @drop="onDropOnGrid($event, s.cat)">
-            <a
-              v-for="(link, li) in s.links"
-              :key="link.id"
-              :href="link.url"
-              target="_blank"
-              rel="noopener"
-              class="nv-card anim"
-              :class="{
-                dragging: dragId === link.id,
-                'drop-before': dropHint?.id === link.id && dropHint.before,
-                'drop-after': dropHint?.id === link.id && !dropHint.before,
-              }"
-              draggable="true"
-              :style="{ '--dot': s.cat.color, animationDelay: 170 + si * 90 + li * 30 + 'ms' }"
-              @dragstart="onDragStart($event, link)"
-              @dragend="onDragEnd"
-              @dragover="onDragOverCard($event, link)"
-              @drop.stop="onDropOnCard($event, s.cat, s.links, li)"
-            >
-              <Favicon :url="link.url" :color="s.cat.color" :name="link.name" />
-              <span class="nv-name">{{ link.name }}</span>
-              <button class="nv-edit" type="button" title="编辑" aria-label="编辑链接" @click.stop.prevent="openEditLink(link)">
-                <Icon name="pencil" />
-              </button>
-            </a>
-            <button class="nv-card nv-card-add" type="button" @click="openAddLink(s.cat.id)">
-              <Icon name="plus" />添加链接
-            </button>
+          <div class="nv-statcard">
+            <span class="nv-statlabel">今日点击</span>
+            <b class="nv-statvalue">{{ stats.today }}</b>
+          </div>
+          <div class="nv-statcard">
+            <span class="nv-statlabel">有记录天数</span>
+            <b class="nv-statvalue">{{ stats.activeDays }}</b>
+          </div>
+          <div class="nv-statcard">
+            <span class="nv-statlabel">被点击链接</span>
+            <b class="nv-statvalue">{{ stats.usedLinks }}<small> / {{ totalCount }}</small></b>
+          </div>
+        </div>
+
+        <section class="nv-statsec">
+          <div class="nv-sec-h"><h3>近 14 天点击趋势</h3></div>
+          <div class="nv-chart">
+            <div v-for="d in stats.days" :key="d.key" class="nv-chart-col">
+              <span class="nv-chart-val">{{ d.count || '' }}</span>
+              <div class="nv-chart-bar" :class="{ 'is-empty': !d.count }" :style="{ height: Math.max(3, (d.count / stats.maxDay) * 120) + 'px' }"></div>
+              <span class="nv-chart-label">{{ d.label }}</span>
+            </div>
           </div>
         </section>
 
-        <div v-if="!sections.length" class="nv-empty">
-          {{ query ? '没有匹配的链接' : '还没有链接,点左侧「链接」按钮添加' }}
+        <section class="nv-statsec">
+          <div class="nv-sec-h"><h3>热门链接 Top 10</h3></div>
+          <div v-if="stats.topLinks.length" class="nv-ranklist">
+            <div v-for="(t, i) in stats.topLinks" :key="t.link.id" class="nv-rankrow">
+              <span class="nv-ranknum">{{ i + 1 }}</span>
+              <Favicon :url="t.link.url" :color="t.cat.color" :name="t.link.name" />
+              <span class="nv-rankname" :title="t.link.name">{{ t.link.name }}</span>
+              <span class="nv-rankcat" :style="{ background: t.cat.color + '1a', color: t.cat.color }">{{ t.cat.name }}</span>
+              <div class="nv-rankbar"><div :style="{ width: ((t.link.clicks || 0) / stats.maxLink) * 100 + '%', background: t.cat.color }"></div></div>
+              <span class="nv-rankcount">{{ t.link.clicks || 0 }}</span>
+            </div>
+          </div>
+          <div v-else class="nv-empty">还没有点击记录,回到导航页点几个链接就有了</div>
+        </section>
+
+        <section class="nv-statsec">
+          <div class="nv-sec-h"><h3>分类点击分布</h3></div>
+          <div v-if="stats.catTotals.length" class="nv-ranklist">
+            <div v-for="c in stats.catTotals" :key="c.cat.id" class="nv-rankrow">
+              <span class="nv-dot" :style="{ background: c.cat.color }"></span>
+              <span class="nv-rankname">{{ c.cat.name }}</span>
+              <span class="nv-rankcat nv-rankcat-muted">{{ c.links }} 个链接</span>
+              <div class="nv-rankbar"><div :style="{ width: (c.count / stats.maxCat) * 100 + '%', background: c.cat.color }"></div></div>
+              <span class="nv-rankcount">{{ c.count }}</span>
+            </div>
+          </div>
+          <div v-else class="nv-empty">暂无分类数据</div>
+        </section>
+      </div>
+
+      <!-- ========== 链接列表 ========== -->
+      <div v-else class="nv-body">
+        <div class="nv-toolbar">
+          <span class="nv-total">共 {{ totalCount }} 个链接 · {{ state.categories.length }} 个分类</span>
+          <div class="nv-toolbar-right">
+            <div class="nv-seg nv-seg-text" role="group" aria-label="排序方式">
+              <button type="button" :class="{ 'is-active': sortMode === 'category' }" title="按分类分组" @click="sortMode = 'category'">分组</button>
+              <button type="button" :class="{ 'is-active': sortMode === 'clicks' }" title="按点击次数排序" @click="sortMode = 'clicks'">排行</button>
+            </div>
+            <div class="nv-seg" role="group" aria-label="卡片样式">
+              <button
+                type="button"
+                :class="{ 'is-active': cardStyle === 'row' }"
+                title="横排紧凑"
+                aria-label="横排紧凑样式"
+                @click="cardStyle = 'row'"
+              >
+                <Icon name="rows" />
+              </button>
+              <button
+                type="button"
+                :class="{ 'is-active': cardStyle === 'grid' }"
+                title="图标网格"
+                aria-label="图标网格样式"
+                @click="cardStyle = 'grid'"
+              >
+                <Icon name="grid" />
+              </button>
+            </div>
+          </div>
         </div>
+
+        <!-- 排行视图 -->
+        <section v-if="sortMode === 'clicks'" class="nv-sec">
+          <div class="nv-sec-h">
+            <span class="nv-secdot" style="background: #4f46e5"></span>
+            <h3>点击排行</h3>
+            <span class="nv-count">{{ ranked.length }}</span>
+          </div>
+          <div class="nv-grid has-rank" :class="'is-' + cardStyle">
+            <a
+              v-for="(r, i) in ranked"
+              :key="r.link.id"
+              :href="r.link.url"
+              target="_blank"
+              rel="noopener"
+              class="nv-card nv-card-rank"
+              :style="{ '--dot': r.cat.color }"
+              @click="onLinkClick(r.link)"
+              @auxclick="onLinkAuxClick(r.link, $event)"
+            >
+              <span class="nv-rank">{{ i + 1 }}</span>
+              <Favicon :url="r.link.url" :color="r.cat.color" :name="r.link.name" />
+              <span class="nv-name">{{ r.link.name }}</span>
+              <span class="nv-clicks">{{ r.link.clicks || 0 }}</span>
+              <button class="nv-edit" type="button" title="编辑" aria-label="编辑链接" @click.stop.prevent="openEditLink(r.link)">
+                <Icon name="pencil" />
+              </button>
+            </a>
+          </div>
+          <div v-if="!ranked.length" class="nv-empty">{{ query ? '没有匹配的链接' : '还没有链接,点左侧「链接」按钮添加' }}</div>
+        </section>
+
+        <!-- 分组视图 -->
+        <template v-else>
+          <section
+            v-for="(s, si) in sections"
+            :key="s.cat.id"
+            :id="'nvsec-' + s.cat.id"
+            class="nv-sec anim"
+            :style="{ animationDelay: 140 + si * 90 + 'ms' }"
+          >
+            <div class="nv-sec-h">
+              <span class="nv-secdot" :style="{ background: s.cat.color }"></span>
+              <h3>{{ s.cat.name }}</h3>
+              <span class="nv-count">{{ s.links.length }}</span>
+            </div>
+            <div class="nv-grid" :class="'is-' + cardStyle" @dragover="onDragOver" @drop="onDropOnGrid($event, s.cat)">
+              <a
+                v-for="(link, li) in s.links"
+                :key="link.id"
+                :href="link.url"
+                target="_blank"
+                rel="noopener"
+                class="nv-card anim"
+                :class="{
+                  dragging: dragId === link.id,
+                  'drop-before': dropHint?.id === link.id && dropHint.before,
+                  'drop-after': dropHint?.id === link.id && !dropHint.before,
+                }"
+                draggable="true"
+                :style="{ '--dot': s.cat.color, animationDelay: 170 + si * 90 + li * 30 + 'ms' }"
+                @click="onLinkClick(link)"
+                @auxclick="onLinkAuxClick(link, $event)"
+                @dragstart="onDragStart($event, link)"
+                @dragend="onDragEnd"
+                @dragover="onDragOverCard($event, link)"
+                @drop.stop="onDropOnCard($event, s.cat, s.links, li)"
+              >
+                <Favicon :url="link.url" :color="s.cat.color" :name="link.name" />
+                <span class="nv-name">{{ link.name }}</span>
+                <button class="nv-edit" type="button" title="编辑" aria-label="编辑链接" @click.stop.prevent="openEditLink(link)">
+                  <Icon name="pencil" />
+                </button>
+              </a>
+              <button class="nv-card nv-card-add" type="button" @click="openAddLink(s.cat.id)">
+                <Icon name="plus" />添加链接
+              </button>
+            </div>
+          </section>
+
+          <div v-if="!sections.length" class="nv-empty">
+            {{ query ? '没有匹配的链接' : '还没有链接,点左侧「链接」按钮添加' }}
+          </div>
+        </template>
       </div>
     </main>
 
